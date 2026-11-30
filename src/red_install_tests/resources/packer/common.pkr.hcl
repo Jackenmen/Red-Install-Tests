@@ -265,6 +265,8 @@ build {
     source = "C:/ProgramData/ssh/logs/"
     destination = "${path.root}/win-ssh-logs-${local.attempt}/"
     only = var.os == "windows" ? local.sources : [""]
+    pause_before = "1m"
+    max_retries = 5
   }
 
   // Remove the output directory since we don't actually need the built image.
