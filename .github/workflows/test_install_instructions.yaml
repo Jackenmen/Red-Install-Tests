@@ -93,6 +93,8 @@ jobs:
 
       - name: Install Hatch
         uses: pypa/hatch@install
+        env:
+          CURL_HOME: ${{ github.workspace }}/.github/workflows/hatch_curl_config
 
       - name: Generate run
         id: generate-run
@@ -252,6 +254,8 @@ jobs:
 
       - name: Install Hatch
         uses: pypa/hatch@install
+        env:
+          CURL_HOME: ${{ github.workspace }}/.github/workflows/hatch_curl_config
 
       - name: Download builder requirements
         run: |
@@ -347,6 +351,8 @@ jobs:
 
       - name: Install Hatch
         uses: pypa/hatch@install
+        env:
+          CURL_HOME: ${{ github.workspace }}/.github/workflows/hatch_curl_config
 
       - name: Download builder requirements (Linux)
         if: runner.os == 'Linux'
