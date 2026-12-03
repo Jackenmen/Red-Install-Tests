@@ -52,6 +52,9 @@ TRANSIENT_ERROR_PATTERN = _compile_pattern(
             )
             |macos-([a-z0-9\-]+)\.[a-z]+\.tests:
             \ Error: Failed to download https://formulae\.brew\.sh/api/internal/packages\.
+            # errors not specific to the OS
+            ([a-z0-9\-]+)\.[a-z]+\.tests:
+            \ hint: This is probably a temporary issue
         )
     )
     """
