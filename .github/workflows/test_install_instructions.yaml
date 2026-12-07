@@ -128,9 +128,23 @@ jobs:
           # Below code generates macOS matrix based on the main OS matrix
           # and then excludes them from the main OS matrix.
           macos_matrix='[]'
-          for os_name in macos-15 macos-26; do
-            if echo "$os_matrix" | jq -e '.matrix | any(.image_spec.name == $image_name)' --arg image_name "$os_name"; then
-              macos_matrix=$(echo "$macos_matrix" | jq -c '. += [$os_name]' --arg os_name "$os_name")
+          current_month=$(date +%m)
+          current_year=$(date +%y)
+          macos_versions=($((current_year - 1)) $current_year $((current_year + 1)))
+          if [[ "${macos_versions[0]}" -eq 25 ]]; then
+            macos_versions[0]=15
+          fi
+          if [[ "$current_month" -lt 10 ]]; then
+            macos_versions=($((macos_versions[0] - 1)) "${macos_versions[@]}")
+          fi
+          for os_version in "${macos_versions[@]}"; do
+            image_name="macos-$os_version"
+            runner_image_name="macos-$os_version"
+            if [[ "$os_version" -ge 27 ]]; then
+              runner_image_name="xcode-$os_version"
+            fi
+            if echo "$os_matrix" | jq -e '.matrix | any(.image_spec.name == $image_name)' --arg image_name "$image_name"; then
+              macos_matrix=$(echo "$macos_matrix" | jq -c '. += [$os_name]' --arg os_name "$runner_image_name")
             fi
           done
           os_matrix=$(echo "$os_matrix" | jq -c '.matrix |= map(select(.image_spec.os != "darwin"))')
