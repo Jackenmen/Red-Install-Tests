@@ -144,7 +144,7 @@ def _generate_cloud_init(public_key: str, *, image_name: str) -> dict[str, str]:
     # see:
     # - Fedora: https://bugzilla.redhat.com/show_bug.cgi?id=2552941
     # - Rocky: https://github.com/canonical/cloud-init/pull/5864
-    if image_name.startswith(("fedora-43", "fedora-44", "rocky-linux-8")):
+    if image_name.startswith(("fedora-43", "fedora-44", "fedora-45", "rocky-linux-8")):
         user_data["ntp"]["config"]["service_name"] = "chronyd"
     if image_name.startswith("amazon-linux-2023"):
         user_data["write_files"].append(
