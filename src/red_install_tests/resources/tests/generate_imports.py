@@ -25,7 +25,7 @@ def _top_level_inferred(dist: importlib_metadata.Distribution) -> Iterable[str]:
     def importable_name(name: Union[str, None]) -> TypeGuard[str]:
         if name is None:
             return False
-        return "." not in name and name != "__pycache__"
+        return "." not in name and "-" not in name and name != "__pycache__"
 
     return filter(importable_name, opt_names)
 
