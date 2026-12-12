@@ -517,6 +517,7 @@ jobs:
         if: always() && steps.collect-failure-windows-ssh-logs.conclusion == 'success'
         uses: actions/upload-artifact@v7
         with:
+          name: ${{ matrix.image_spec.name }}-win-ssh-logs-1
           path: ${{ matrix.image_spec.name }}-win-ssh-logs-1
           archive: true
           if-no-files-found: ignore
@@ -525,6 +526,7 @@ jobs:
         if: always() && steps.collect-failure-windows-ssh-logs.conclusion == 'success'
         uses: actions/upload-artifact@v7
         with:
+          name: ${{ matrix.image_spec.name }}-win-ssh-logs-2
           path: ${{ matrix.image_spec.name }}-win-ssh-logs-2
           archive: true
           if-no-files-found: ignore
@@ -533,6 +535,7 @@ jobs:
         if: always() && steps.collect-failure-windows-ssh-logs.conclusion == 'success'
         uses: actions/upload-artifact@v7
         with:
+          name: ${{ matrix.image_spec.name }}-win-ssh-logs-3
           path: ${{ matrix.image_spec.name }}-win-ssh-logs-3
           archive: true
           if-no-files-found: ignore
