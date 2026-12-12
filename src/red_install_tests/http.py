@@ -31,7 +31,14 @@ class LoggingRetry(Retry):
         **kwargs: Any,
     ) -> Retry:
         new_retry = super().increment(method, url, response, error, *args, **kwargs)
-        print(f"Retrying due to following error: {error!r}", file=sys.stderr)
+        if error:
+            print(f"Retrying due to following error: {error!r}", file=sys.stderr)
+        elif response and response.get_redirect_location():
+            print("Retrying due to a redirect response", file=sys.stderr)
+        elif response and response.status:
+            print(f"Retrying due to an HTTP {response.status} error", file=sys.stderr)
+        else:
+            print("Retrying due to an error response", file=sys.stderr)
         return new_retry
 
 
