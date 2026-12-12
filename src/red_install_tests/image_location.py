@@ -66,7 +66,7 @@ RASPBERRY_PI_MODELS: Final[tuple[str, ...]] = typing_get_args(RaspberryPiModel)
 
 class _BaseImageLocation(TypedDict):
     download_type: ReadOnly[
-        Literal["checksum-file", "direct-url", "html", "json-file", "tart-image"]
+        Literal["checksum-file", "direct-url", "html", "json-file", "tart-image", "xml"]
     ]
     name: str
     os: ReadOnly[NotRequired[OsType]]
@@ -93,23 +93,23 @@ class DirectUrlImageLocation(_DiskImageLocation, closed=True):
     checksum: str
 
 
-class _BaseHtmlImageLocation(_DiskImageLocation):
-    download_type: Literal["html"]
+class _BaseXmlImageLocation(_DiskImageLocation):
+    download_type: Literal["html", "xml"]
     url_xpath: str
     checksum_url: NotRequired[str]
     checksum_type: NotRequired[ChecksumType]
 
 
-class _HtmlImageLocationChecksumFile(_BaseHtmlImageLocation, closed=True):
+class _XmlImageLocationChecksumFile(_BaseXmlImageLocation, closed=True):
     checksum_file_url_xpath: str
     checksum_style: NotRequired[ChecksumStyle]
 
 
-class _HtmlImageLocationChecksumValue(_BaseHtmlImageLocation, closed=True):
+class _XmlImageLocationChecksumValue(_BaseXmlImageLocation, closed=True):
     checksum_xpath: str
 
 
-HtmlImageLocation = _HtmlImageLocationChecksumFile | _HtmlImageLocationChecksumValue
+XmlImageLocation = _XmlImageLocationChecksumFile | _XmlImageLocationChecksumValue
 
 
 class JsonFileImageLocation(_DiskImageLocation, closed=True):
@@ -129,7 +129,7 @@ class TartImageLocation(_BaseImageLocation, closed=True):
 ImageLocation = (
     ChecksumFileImageLocation
     | DirectUrlImageLocation
-    | HtmlImageLocation
+    | XmlImageLocation
     | JsonFileImageLocation
     | TartImageLocation
 )
@@ -444,16 +444,17 @@ def _generate_image_spec_from_json_file(location: JsonFileImageLocation) -> Disk
 
 
 @_autoretry
-def _generate_image_spec_from_html(location: HtmlImageLocation) -> DiskImageSpec:
+def _generate_image_spec_from_xml(location: XmlImageLocation) -> DiskImageSpec:
     url_xpath = etree.XPath(location["url_xpath"])
     url = location["url"]
     checksum_url = location.get("checksum_url")
     checksum_type = location.get("checksum_type", "sha256")
 
+    xml_cls = etree.HTML if location["download_type"] == "html" else etree.XML
     r = http.get(url)
-    if not r.text:
+    if not r.content:
         raise RuntimeError(f"could not decode response from URL: {url}")
-    root = etree.HTML(r.text)
+    root = xml_cls(r.content)
     download_url = _xpath_string(url_xpath(root))
     if not download_url:
         raise RuntimeError(
@@ -468,9 +469,9 @@ def _generate_image_spec_from_html(location: HtmlImageLocation) -> DiskImageSpec
     checksum_resp_url = resp_url
     if checksum_url:
         r = http.get(checksum_url)
-        if not r.text:
+        if not r.content:
             raise RuntimeError(f"could not decode response from URL: {checksum_url}")
-        checksum_root = etree.HTML(r.text)
+        checksum_root = xml_cls(r.content)
         checksum_resp_url = r.url or checksum_url
     else:
         checksum_url = url
@@ -531,9 +532,11 @@ def generate_image_spec(location: ImageLocation) -> ImageSpec:
     if location["download_type"] == "direct-url":
         return _generate_image_spec_from_direct_url(location)
     if location["download_type"] == "html":
-        return _generate_image_spec_from_html(location)
+        return _generate_image_spec_from_xml(location)
     if location["download_type"] == "json-file":
         return _generate_image_spec_from_json_file(location)
     if location["download_type"] == "tart-image":
         return _generate_image_spec_from_tart_image(location)
+    if location["download_type"] == "xml":
+        return _generate_image_spec_from_xml(location)
     raise ValueError("Unknown download type")
