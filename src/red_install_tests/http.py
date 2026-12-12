@@ -47,6 +47,7 @@ session = niquests.Session(
     retries=LoggingRetry(
         connect=8,
         read=3,
+        status=5,
         other=3,
         backoff_factor=0.2,
         backoff_jitter=0.5,
