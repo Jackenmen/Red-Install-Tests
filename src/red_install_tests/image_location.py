@@ -364,7 +364,7 @@ def _get_validated_download_url_from_many(
         url = urljoin(resp_url, url)
         try:
             url, content_length_hint = _get_validated_download_url(url)
-        except (niquests.ConnectionError, niquests.HTTPError) as e:
+        except (niquests.exceptions.RetryError, niquests.ConnectionError, niquests.HTTPError) as e:
             excs.append(e)
         else:
             excs.clear()
@@ -381,7 +381,11 @@ def _autoretry[T: ImageLocation, U: ImageSpec](func: Callable[[T], U]) -> Callab
         for attempt in range(1, _ATTEMPT_COUNT + 1):
             try:
                 return func(location)
-            except* (niquests.ConnectionError, niquests.HTTPError) as e:
+            except* (
+                niquests.exceptions.RetryError,
+                niquests.ConnectionError,
+                niquests.HTTPError,
+            ) as e:
                 exc = e
                 print(f"{location['name']}: Attempt {attempt} failed with error: {exc!r}")
 
