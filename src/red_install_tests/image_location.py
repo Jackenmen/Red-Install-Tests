@@ -37,6 +37,17 @@ def _xpath_string(obj: Any) -> str:
     return str(obj)
 
 
+def _xpath_string_list(obj: Any) -> list[str]:
+    if isinstance(obj, list):
+        if not obj:
+            return []
+        return list(filter(None, map(str, obj)))
+    if isinstance(obj, str):
+        return [obj] if obj else []
+    processed_obj = str(obj)
+    return [processed_obj] if processed_obj else []
+
+
 @_etree_ns("ends-with")
 def _xpath_endswith(context, hay: Any, needle: Any) -> bool:
     del context
@@ -345,6 +356,24 @@ def _get_validated_download_url(url: str) -> tuple[str, int | None]:
     return resp.url or url, int(header_value) if header_value else None
 
 
+def _get_validated_download_url_from_many(
+    resp_url: str, urls: list[str]
+) -> tuple[str, int | None]:
+    excs = []
+    for url in urls:
+        url = urljoin(resp_url, url)
+        try:
+            url, content_length_hint = _get_validated_download_url(url)
+        except (niquests.ConnectionError, niquests.HTTPError) as e:
+            excs.append(e)
+        else:
+            excs.clear()
+            break
+    else:
+        raise ExceptionGroup("none of the download URLs could be validated", excs)
+    return url, content_length_hint
+
+
 def _autoretry[T: ImageLocation, U: ImageSpec](func: Callable[[T], U]) -> Callable[[T], U]:
     @functools.wraps(func)
     def wrapper(location: T) -> U:
@@ -352,7 +381,7 @@ def _autoretry[T: ImageLocation, U: ImageSpec](func: Callable[[T], U]) -> Callab
         for attempt in range(1, _ATTEMPT_COUNT + 1):
             try:
                 return func(location)
-            except (niquests.ConnectionError, niquests.HTTPError) as e:
+            except* (niquests.ConnectionError, niquests.HTTPError) as e:
                 exc = e
                 print(f"{location['name']}: Attempt {attempt} failed with error: {exc!r}")
 
@@ -404,19 +433,32 @@ def _generate_image_spec_from_json_file(location: JsonFileImageLocation) -> Disk
     except niquests.JSONDecodeError as exc:
         raise RuntimeError(f"could not decode response from URL: {url}") from exc
 
-    download_url = url_json_query(data)
-    if download_url is None:
+    query_result = url_json_query(data)
+    if query_result is None:
         raise RuntimeError(
             "did not find an item matching provided URL JSON Query"
             f" ({location['url_json_query']!r}) in the JSON file at URL: {url}"
         )
-    if not isinstance(download_url, str):
+    if isinstance(query_result, str):
+        download_urls = [query_result]
+    elif isinstance(query_result, list) and all(isinstance(v, str) for v in query_result):
+        download_urls = query_result
+    else:
         raise RuntimeError(
-            f"provided URL JSON Query ({location['url_json_query']!r})"
-            f" did not return a string when evaluated on the JSON file at URL: {url}"
+            f"provided URL JSON Query ({location['url_json_query']!r}) did not return"
+            f" a string or a list of strings when evaluated on the JSON file at URL: {url}"
         )
-    download_url = urljoin(r.url or url, download_url)
-    download_url, content_length_hint = _get_validated_download_url(download_url)
+    resp_url = r.url or url
+    try:
+        download_url, content_length_hint = _get_validated_download_url_from_many(
+            resp_url, download_urls
+        )
+    except ExceptionGroup as e:
+        raise ExceptionGroup(
+            f"none of the download URLs matching provided URL JSON Query"
+            f" ({location['url_json_query']!r}) in the JSON file at URL: {url} could be validated",
+            e.exceptions,
+        ) from None
 
     checksum = ""
     checksum_json_query = jsonquerylang.compile(
@@ -467,15 +509,23 @@ def _generate_image_spec_from_xml(location: XmlImageLocation) -> DiskImageSpec:
     if not r.content:
         raise RuntimeError(f"could not decode response from URL: {url}")
     root = xml_cls(r.content)
-    download_url = _xpath_string(_evaluate_xpath(root, url_xpath))
-    if not download_url:
+    download_urls = _xpath_string_list(_evaluate_xpath(root, url_xpath))
+    if not download_urls:
         raise RuntimeError(
             f"did not find any elements matching provided URL XPath ({url_xpath!r})"
             f" in the HTML file at URL: {url}"
         )
     resp_url = r.url or url
-    download_url = urljoin(resp_url, download_url)
-    download_url, content_length_hint = _get_validated_download_url(download_url)
+    try:
+        download_url, content_length_hint = _get_validated_download_url_from_many(
+            resp_url, download_urls
+        )
+    except ExceptionGroup as e:
+        raise ExceptionGroup(
+            f"none of the download URLs matching provided URL XPath ({url_xpath!r})"
+            f" in the HTML file at URL: {url} could be validated",
+            e.exceptions,
+        ) from None
 
     checksum_root = root
     checksum_resp_url = resp_url
