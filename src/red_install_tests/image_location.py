@@ -443,9 +443,21 @@ def _generate_image_spec_from_json_file(location: JsonFileImageLocation) -> Disk
     )
 
 
+def _get_namespaces(root: etree._Element) -> dict[str, str]:
+    namespaces = root.nsmap
+    default_ns = namespaces.pop(None, None)
+    if default_ns is not None:
+        namespaces["_"] = default_ns
+    return namespaces  # type: ignore[ty:invalid-explicit-return] # we popped `None` already
+
+
+def _evaluate_xpath(root: etree._Element, xpath: str) -> Any:
+    return root.xpath(xpath, namespaces=_get_namespaces(root))
+
+
 @_autoretry
 def _generate_image_spec_from_xml(location: XmlImageLocation) -> DiskImageSpec:
-    url_xpath = etree.XPath(location["url_xpath"])
+    url_xpath = location["url_xpath"]
     url = location["url"]
     checksum_url = location.get("checksum_url")
     checksum_type = location.get("checksum_type", "sha256")
@@ -455,7 +467,7 @@ def _generate_image_spec_from_xml(location: XmlImageLocation) -> DiskImageSpec:
     if not r.content:
         raise RuntimeError(f"could not decode response from URL: {url}")
     root = xml_cls(r.content)
-    download_url = _xpath_string(url_xpath(root))
+    download_url = _xpath_string(_evaluate_xpath(root, url_xpath))
     if not download_url:
         raise RuntimeError(
             f"did not find any elements matching provided URL XPath ({url_xpath!r})"
@@ -478,8 +490,7 @@ def _generate_image_spec_from_xml(location: XmlImageLocation) -> DiskImageSpec:
 
     checksum = ""
     if xpath := location.get("checksum_xpath"):
-        checksum_xpath = etree.XPath(xpath)
-        checksums = checksum_xpath(checksum_root)
+        checksums = _evaluate_xpath(checksum_root, xpath)
         if not checksums:
             raise RuntimeError(
                 f"did not find any elements matching provided checksum XPath ({xpath!r})"
@@ -487,8 +498,7 @@ def _generate_image_spec_from_xml(location: XmlImageLocation) -> DiskImageSpec:
             )
         checksum = _normalize_checksum(checksum_type, checksums[0])
     if xpath := location.get("checksum_file_url_xpath"):
-        checksum_file_url_xpath = etree.XPath(xpath)
-        checksum_file_url = _xpath_string(checksum_file_url_xpath(checksum_root))
+        checksum_file_url = _xpath_string(_evaluate_xpath(checksum_root, xpath))
         if not checksum_file_url:
             raise RuntimeError(
                 f"did not find any elements matching provided checksum file URL XPath ({xpath!r})"
