@@ -6,6 +6,7 @@ This repository also contains the workflow files for running the harness on GitH
 This includes:
 - setup for running Red's [current stable installation instructions](https://docs.discord.red/en/stable/install_guides/index.html) daily (`daily_install_tests_stable.yaml` workflow),
 - setup for running Red's [installation instructions from `V3/develop` branch](https://docs.discord.red/en/latest/install_guides/index.html) daily (`daily_install_tests_dev.yaml` workflow),
+- setup for running Red's installation instructions from `3.x` backport branches daily (`daily_install_tests_dev_backports.yaml` workflow),
 - on-demand builds for pending PRs and other branches (`test_install_instructions.yaml` workflow)
 
 GitHub provides metrics that can provide failure rate per job (image name): \
