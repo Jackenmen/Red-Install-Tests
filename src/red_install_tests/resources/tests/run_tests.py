@@ -10,6 +10,8 @@ from io import BytesIO
 
 import aiohttp
 import redbot
+import yaml
+from redbot.cogs import audio
 
 TEST_CODE_0 = "import spam; exit(spam.system('python -c \"exit(0)\"') != 0)"
 TEST_CODE_1 = "import spam; exit(spam.system('python -c \"exit(1)\"') == 0)"
@@ -78,6 +80,39 @@ async def main() -> None:
         (sys.executable, "-c", TEST_CODE_1),
     ):
         subprocess.run(args, check=True)
+
+    os.mkdir("ll-test")
+    os.chdir("ll-test")
+    ll_server_config = audio.managed_node.get_default_server_config()
+    with open("application.yml", "w", encoding="utf-8") as fp:
+        yaml.safe_dump(ll_server_config, fp)
+    async with aiohttp.ClientSession() as session, session.get(
+        audio.manager.ServerManager.LAVALINK_DOWNLOAD_URL
+    ) as resp:
+        with open("Lavalink.jar", "wb") as fp:
+            fp.write(await resp.read())
+
+    proc = await asyncio.create_subprocess_exec(
+        "java", "-jar", "Lavalink.jar", stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+    )
+
+    async def _read() -> None:
+        assert proc.stdout is not None
+        async for line in proc.stdout:
+            decoded = line.decode().strip()
+            print(decoded, flush=True)
+            if audio.manager._LL_READY_LOG in line:
+                return
+            if audio.manager._FAILED_TO_START.search(line):
+                raise audio.manager.ManagedLavalinkStartFailure(
+                    f"Lavalink failed to start: {decoded}"
+                )
+
+    try:
+        await asyncio.wait_for(_read(), timeout=300)
+    finally:
+        proc.kill()
+        await proc.wait()
 
 
 if __name__ == "__main__":
