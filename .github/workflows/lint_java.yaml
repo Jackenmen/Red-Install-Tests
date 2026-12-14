@@ -1,0 +1,36 @@
+name: Lint Java
+on:
+  push:
+  pull_request:
+
+jobs:
+  lint_java:
+    name: Lint Java
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@v6
+
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Compile LLTest.java
+        run: |
+          rm src/red_install_tests/resources/tests/LLTest.class
+          javac src/red_install_tests/resources/tests/LLTest.java
+
+      - name: Check that LLTest.class is up-to-date
+        id: lltest-check
+        run: |
+          git diff --binary --exit-code
+
+      - name: Upload updated LLTest.class
+        if: always() && steps.lltest-check.conclusion == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          path: src/red_install_tests/resources/tests/LLTest.class
+          archive: false
+          if-no-files-found: error

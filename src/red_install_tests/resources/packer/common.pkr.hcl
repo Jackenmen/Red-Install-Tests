@@ -235,6 +235,7 @@ build {
     sources = [
       "${path.root}/tests/extension-project",
       "${path.root}/tests/generate_imports.py",
+      "${path.root}/tests/LLTest.class",
     ]
     destination = "${local.tmp_dir}/"
   }

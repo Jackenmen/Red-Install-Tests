@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import zipfile
 from io import BytesIO
 
 import aiohttp
@@ -113,6 +114,25 @@ async def main() -> None:
     finally:
         proc.kill()
         await proc.wait()
+
+    with zipfile.ZipFile("Lavalink.jar") as archive:
+        archive.extractall("unpacked-lavalink")
+
+    classpath = (
+        "unpacked-lavalink",
+        "unpacked-lavalink/BOOT-INF/classes",
+        "unpacked-lavalink/BOOT-INF/lib/*",
+    )
+    shutil.copy(os.path.join(tmp_dir, "LLTest.class"), "unpacked-lavalink")
+    subprocess.check_call(
+        (
+            "java",
+            "--enable-native-access=ALL-UNNAMED",
+            "-classpath",
+            os.pathsep.join(classpath),
+            "LLTest",
+        )
+    )
 
 
 if __name__ == "__main__":
