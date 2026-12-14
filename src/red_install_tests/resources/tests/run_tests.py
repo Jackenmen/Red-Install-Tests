@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import asyncio
+import datetime
 import getpass
 import os
 import shutil
@@ -7,7 +8,9 @@ import subprocess
 import sys
 import tarfile
 import zipfile
+from email.utils import parsedate_to_datetime
 from io import BytesIO
+from typing import Optional
 
 import aiohttp
 import redbot
@@ -20,7 +23,56 @@ PACKAGE_NAME = "Red-DiscordBot"
 PACKAGE_NAME_WITH_EXTRAS = f"{PACKAGE_NAME}[postgres]"
 
 
-async def main() -> None:
+def _parse_retry_after(value: Optional[str]) -> Optional[float]:
+    if value is None:
+        return None
+    value = value.strip()
+    try:
+        dt = parsedate_to_datetime(value)
+    except ValueError:
+        try:
+            return int(value)
+        except ValueError:
+            pass
+    else:
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        return max(0.0, dt.timestamp() - datetime.datetime.now().timestamp())
+
+    return None
+
+
+async def _download_file(session: aiohttp.ClientSession, url: str) -> BytesIO:
+    excs = []
+    for attempt in range(1, 6):
+        wait = 0.0
+        fail_reason = ""
+        try:
+            async with session.get(url) as resp:
+                resp.raise_for_status()
+                return BytesIO(await resp.read())
+        except (aiohttp.ClientConnectionError, aiohttp.ClientPayloadError) as exc:
+            wait = min(2**attempt, 30)
+            fail_reason = str(exc)
+            excs.append(exc)
+        except aiohttp.ClientResponseError as exc:
+            retry_after = _parse_retry_after((exc.headers or {}).get("Retry-After"))
+            wait = min(retry_after, 15 * 60) if retry_after is not None else min(2**attempt, 60)
+            fail_reason = str(exc)
+            excs.append(exc)
+        else:
+            break
+
+        print(f"attempt {attempt}: {fail_reason}")
+        if wait:
+            await asyncio.sleep(wait)
+    else:
+        if sys.version_info >= (3, 11):
+            raise ExceptionGroup(f"Download from {url} failed", excs)  # ruff: ignore[undefined-name]
+        raise excs[-1]
+
+
+async def _main(session: aiohttp.ClientSession) -> None:
     skip_tests = os.getenv("RED_SKIP_TESTS", "")
     if skip_tests:
         print("Running tests skipped. Reason:", skip_tests)
@@ -54,17 +106,15 @@ async def main() -> None:
         url = package_spec[len(f"{PACKAGE_NAME_WITH_EXTRAS} @ ") :]
 
     if sys.platform == "win32":
+        # curl uses Windows native CA store for verification
+        # which means it will fetch any missing cert if needed for our use below
         subprocess.run(("curl", "--head", url), check=True)
 
-    async with aiohttp.ClientSession(max_field_size=256 * 1024) as session, session.get(
-        url
-    ) as resp:
-        fp = BytesIO(await resp.read())
-
-        with tarfile.open(fileobj=fp, mode="r|gz") as tar:
-            tar.extractall()
-            os.chdir(os.listdir()[0])
-            shutil.rmtree("redbot")
+    archive_fp = await _download_file(session, url)
+    with tarfile.open(fileobj=archive_fp, mode="r|gz") as tar:
+        tar.extractall()
+        os.chdir(os.listdir()[0])
+        shutil.rmtree("redbot")
 
     package_test_spec = package_spec.replace(PACKAGE_NAME_WITH_EXTRAS, f"{PACKAGE_NAME}[test]")
     for args in (
@@ -87,11 +137,9 @@ async def main() -> None:
     ll_server_config = audio.managed_node.get_default_server_config()
     with open("application.yml", "w", encoding="utf-8") as fp:
         yaml.safe_dump(ll_server_config, fp)
-    async with aiohttp.ClientSession() as session, session.get(
-        audio.manager.ServerManager.LAVALINK_DOWNLOAD_URL
-    ) as resp:
-        with open("Lavalink.jar", "wb") as fp:
-            fp.write(await resp.read())
+    src_fp = await _download_file(session, audio.manager.ServerManager.LAVALINK_DOWNLOAD_URL)
+    with open("Lavalink.jar", "wb") as dst_fp:
+        dst_fp.write(src_fp.read())
 
     proc = await asyncio.create_subprocess_exec(
         "java", "-jar", "Lavalink.jar", stdout=subprocess.PIPE, stderr=subprocess.STDOUT
@@ -133,6 +181,10 @@ async def main() -> None:
             "LLTest",
         )
     )
+
+
+async def main() -> None:
+    await _main(aiohttp.ClientSession(max_field_size=256 * 1024))
 
 
 if __name__ == "__main__":
