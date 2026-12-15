@@ -16,11 +16,11 @@ jobs:
       - name: Get backport branches
         id: get-backport-branches
         env:
-          GH_TOKEN: true
+          GH_TOKEN: ${{ github.token }}
         run: |
           branch_matrix=$(
             gh api --paginate '/repos/Cog-Creators/Red-DiscordBot/branches?protected=true' \
-              --jq '.[] | select(.name | startswith("3")) | .name'
+              --jq '[.[] | select(.name | startswith("3")) | .name]'
           )
           echo "branch-matrix=$branch_matrix" >> "$GITHUB_OUTPUT"
 
