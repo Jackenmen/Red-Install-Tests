@@ -140,6 +140,19 @@ def _generate_cloud_init(public_key: str, *, image_name: str) -> dict[str, str]:
                 "permissions": "0644",
             },
         ],
+        "bootcmd": [
+            # Workaround for CentOS Stream 9 bug:
+            # https://redhat.atlassian.net/browse/RHEL-334323
+            (
+                "["
+                " -e /etc/cloud/templates/chrony.conf.rhel.tmpl"
+                " -a ! -e /etc/cloud/templates/chrony.conf.centos.tmpl "
+                "] "
+                "&& cp /etc/cloud/templates/chrony.conf.rhel.tmpl"
+                " /etc/cloud/templates/chrony.conf.centos.tmpl "
+                "|| :"
+            ),
+        ],
     }
     # see:
     # - Fedora: https://bugzilla.redhat.com/show_bug.cgi?id=2552941
