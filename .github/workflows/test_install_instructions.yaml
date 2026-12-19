@@ -567,7 +567,15 @@ jobs:
         run: |
           declare -A job_conclusions
           declare -A job_urls
+          # successful jobs should be shown after all the other jobs
+          image_names=()
+          successful_image_names=()
           while read -r image_name conclusion url; do
+            if [[ "$conclusion" == 'success' ]]; then
+              successful_image_names+=("$image_name")
+            else
+              image_names+=("$image_name")
+            fi
             job_conclusions[$image_name]="$conclusion"
             job_urls[$image_name]="$url"
           done < <(
@@ -579,19 +587,12 @@ jobs:
                 | "\(.name | split(" / ")[-1] | split(" ")[0]) \(.conclusion) \(.url)"
               '
           )
+          image_names+=("${successful_image_names[@]}")
 
           artifacts_resp=$(gh api --paginate "/repos/{owner}/{repo}/actions/runs/$GITHUB_RUN_ID/artifacts")
 
-          # successful jobs should be shown after all the other jobs
-          image_names=()
-          successful_image_names=()
           declare -A job_attempt_counts
           while read -r image_name attempt_count; do
-            if [[ "${job_conclusions[$image_name]}" == 'success' ]]; then
-              successful_image_names+=("$image_name")
-            else
-              image_names+=("$image_name")
-            fi
             job_attempt_counts[$image_name]="$attempt_count"
           done < <(
             echo "$artifacts_resp" | jq -r \
@@ -602,7 +603,6 @@ jobs:
                 | "\(.[0][:-13]) \(. | length)"
               '
           )
-          image_names+=("${successful_image_names[@]}")
 
           declare -A job_artifact_links
           while read -r image_name artifact_links; do
