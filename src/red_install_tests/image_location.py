@@ -353,7 +353,14 @@ def _normalize_checksum(checksum_type: ChecksumType, checksum: str) -> str:
 def _get_validated_download_url(url: str) -> tuple[str, int | None]:
     resp = http.head(url, allow_redirects=True)
     header_value = resp.headers.get("content-length")
-    return resp.url or url, int(header_value) if header_value else None
+    url = resp.url or url
+    # Check if we can actually initiate a download and manage to get some data back.
+    # We'll stop once we manage to get 2 chunks of the response data.
+    with http.get(url, stream=True) as resp:
+        for idx, _ in enumerate(resp.iter_content(), 1):
+            if idx == 2:
+                break
+    return url, int(header_value) if header_value else None
 
 
 def _get_validated_download_url_from_many(
