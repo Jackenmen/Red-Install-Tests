@@ -371,8 +371,13 @@ jobs:
       - name: Download builder requirements (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install qemu-system xorriso
+          base_sleep=60
+          for i in {1..3}; do
+            sudo apt-get update && break || sleep "$((base_sleep * i))"
+          done
+          for i in {1..3}; do
+            sudo apt-get install qemu-system xorriso && break || sleep "$((base_sleep * i))"
+          done
           # `usermod -aG "$USER" kvm` doesn't seem to be enough so just chown it...
           if [[ -e /dev/kvm ]]; then
             sudo chown "$USER" /dev/kvm
