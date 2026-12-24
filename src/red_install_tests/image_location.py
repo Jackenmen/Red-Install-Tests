@@ -1,6 +1,8 @@
 import base64
 import functools
+import random
 import re
+import time
 from collections.abc import Callable, Hashable
 from typing import (
     Any,
@@ -395,6 +397,7 @@ def _autoretry[T: ImageLocation, U: ImageSpec](func: Callable[[T], U]) -> Callab
             ) as e:
                 exc = e
                 print(f"{location['name']}: Attempt {attempt} failed with error: {exc!r}")
+                time.sleep(2**attempt + random.random())
 
         raise RuntimeError(
             f"Exceeded max attempts while trying to generate image spec for {location['name']}"
