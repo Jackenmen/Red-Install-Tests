@@ -51,7 +51,7 @@ session = niquests.Session(
         other=3,
         backoff_factor=0.2,
         backoff_jitter=0.5,
-        status_forcelist={403, 429, 500, 502, 503, 504},
+        status_forcelist={403, 425, 429, 500, 502, 503, 504},
         raise_on_status=True,
     ),
 )
