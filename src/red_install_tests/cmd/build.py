@@ -65,6 +65,7 @@ PACKER_INIT_TRANSIENT_ERROR_PATTERN = re.compile(
     r" Is the file present on the release and correctly named \?"
     r" GET https://[^ ]+_SHA256SUMS: (500|502|503|504) "
 )
+TRANSIENT_ERROR_EXIT_CODE = 32 + 1
 
 
 @parser_spec
@@ -88,6 +89,7 @@ def main(args: argparse.Namespace, /) -> None:
     env["RED_INSTALL_TESTS_QEMU"] = qemu_bin
     env["RED_INSTALL_TESTS_ARCHITECTURE"] = job_config.image_spec["arch"]
 
+    exit_code = 0
     for attempt in range(1, 4):
         cp = subprocess.run(
             ("packer", "init", build_dir),
@@ -97,14 +99,16 @@ def main(args: argparse.Namespace, /) -> None:
             check=False,
         )
         print(cp.stdout, flush=True)
-        if not cp.returncode:
+        exit_code = cp.returncode
+        if not exit_code:
             break
         if not PACKER_INIT_TRANSIENT_ERROR_PATTERN.search(cp.stdout):
             print("Failure does not seem to be due to a transient error, will not retry.")
             raise SystemExit(cp.returncode)
+        exit_code = TRANSIENT_ERROR_EXIT_CODE
         time.sleep(2**attempt)
     else:
-        raise SystemExit(cp.returncode)
+        raise SystemExit(exit_code)
 
     env["PACKER_LOG"] = "1"
     base_attempt = int(env.get("RED_INSTALL_TESTS_ATTEMPT") or "1")
@@ -127,7 +131,8 @@ def main(args: argparse.Namespace, /) -> None:
                 if os.path.exists(output_dir):
                     shutil.rmtree(output_dir)
 
-            if not cp.returncode:
+            exit_code = cp.returncode
+            if not exit_code:
                 break
 
             print(f"=== Attempt {attempt} failed with exit code {cp.returncode} ===")
@@ -135,6 +140,7 @@ def main(args: argparse.Namespace, /) -> None:
             with open(log_file, "rb") as fp:
                 for line in fp:
                     if TRANSIENT_ERROR_PATTERN.search(ANSI_CODES_PATTERN.sub(b"", line)):
+                        exit_code = TRANSIENT_ERROR_EXIT_CODE
                         break
                 else:
                     print("Failure does not seem to be due to a transient error, will not retry.")
@@ -148,7 +154,7 @@ def main(args: argparse.Namespace, /) -> None:
         if attempt != last_attempt:
             print(f"=== Attempt {attempt + 1} ===")
 
-    raise SystemExit(cp.returncode)
+    raise SystemExit(exit_code)
 
 
 if __name__ == "__main__":
