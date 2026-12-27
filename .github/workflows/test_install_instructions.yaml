@@ -172,7 +172,7 @@ jobs:
             echo -n '- Repo URL: '
             jq -r '.repo_url' os-build-run/run_config.json
             echo -n '- Ref: `'
-            jq -j '.ref' os-build-run/run_config.json
+            jq -j '.ref // " "' os-build-run/run_config.json
             echo '`'
             echo -n '- Patterns: `'
             jq -j '.patterns | join(" ") | select(. != "") // " "' os-build-run/run_config.json
