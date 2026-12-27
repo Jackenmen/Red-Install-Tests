@@ -144,7 +144,12 @@ jobs:
               runner_image_name="xcode-$os_version"
             fi
             if echo "$os_matrix" | jq -e '.matrix | any(.image_spec.name == $image_name)' --arg image_name "$image_name"; then
-              macos_matrix=$(echo "$macos_matrix" | jq -c '. += [$os_name]' --arg os_name "$runner_image_name")
+              macos_matrix=$(
+                echo "$macos_matrix" | jq -c \
+                  --arg image_name "$image_name" \
+                  --arg runner_os "$runner_image_name" \
+                  '. += [{"image_name": $image_name, "runner_os": $runner_os}]'
+              )
             fi
           done
           os_matrix=$(echo "$os_matrix" | jq -c '.matrix |= map(select(.image_spec.os != "darwin"))')
@@ -197,19 +202,20 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   test-install-instructions-single-macos:
-    name: ${{ matrix.os }} - Test install instructions
+    name: ${{ matrix.image_name }} - Test install instructions
     needs: generate-matrix
     if: needs.generate-matrix.outputs.macos-matrix != '[]'
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.generate-matrix.outputs.macos-matrix) }}
+        include: ${{ fromJSON(needs.generate-matrix.outputs.macos-matrix) }}
     permissions:
       contents: read
 
     uses: ./.github/workflows/test_install_instructions_single_macos.yaml
     with:
-      image-spec-name: ${{ matrix.os }}
+      image-spec-name: ${{ matrix.image_name }}
+      runner-os: ${{ matrix.runner_os }}
       os-matrix: ${{ needs.generate-matrix.outputs.os-matrix }}
       run-config: ${{ needs.generate-matrix.outputs.run-config }}
 

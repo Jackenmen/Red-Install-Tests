@@ -6,6 +6,8 @@ on:
     inputs:
       image-spec-name:
         type: string
+      runner-os:
+        type: string
       os-matrix:
         type: string
       run-config:
@@ -14,7 +16,7 @@ on:
 jobs:
   attempt-1:
     name: Attempt 1
-    runs-on: ${{ inputs.image-spec-name }}
+    runs-on: ${{ inputs.runner-os }}
     permissions:
       contents: read
     env:
