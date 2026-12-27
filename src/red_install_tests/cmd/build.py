@@ -44,7 +44,7 @@ TRANSIENT_ERROR_PATTERN = _compile_pattern(
             )
             |fedora-([a-z0-9\-]+)\.[a-z]+\.tests:
             \ >>> Status code: 503 for https://packages\.adoptium\.net
-            |opensuse-tumbleweed-([a-z0-9\-]+)\.[a-z]+\.tests:
+            |opensuse-tumbleweed(-([a-z0-9\-]+))?\.[a-z]+\.tests:
             \ Repository 'openSUSE-Tumbleweed-Oss' is invalid\.
             |(debian|ubuntu)-([a-z0-9\-]+)\.[a-z]+\.tests: (
                 E: .+ Mirror sync in progress\?
