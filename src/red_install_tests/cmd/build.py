@@ -1,4 +1,5 @@
 import argparse
+import contextlib
 import os
 import re
 import shutil
@@ -118,7 +119,11 @@ def main(args: argparse.Namespace, /) -> None:
         env["RED_INSTALL_TESTS_ATTEMPT"] = str(attempt)
         env["RED_INSTALL_TESTS_SCREENCAST_PATH"] = os.path.join(build_dir, f"screen-{attempt}.mkv")
         env["PACKER_LOG_PATH"] = log_file
-        with log_group(f"Build {job_config.image_spec['name']} - attempt {attempt}"):
+        with (
+            contextlib.nullcontext()
+            if base_attempt == last_attempt
+            else log_group(f"Build {job_config.image_spec['name']} - attempt {attempt}")
+        ):
             try:
                 cp = subprocess.run(
                     ("packer", "build", "-force", *args.extra_packer_args, build_dir), env=env
