@@ -1,4 +1,4 @@
-name: Test install instructions
+name: Test install instructions - single image
 run-name: ${{ inputs.image-spec-name }} - Test install instructions
 
 on:
@@ -17,7 +17,7 @@ on:
 
 jobs:
   attempt-1:
-    name: Attempt 1
+    name: ${{ inputs.image-spec-name }} - Attempt 1
     # Linux ARM runners lack KVM acceleration so there's technically not much benefit to
     # using Linux ARM runners for this right now:
     # https://github.com/actions/runner-images/issues/14062
@@ -189,7 +189,7 @@ jobs:
           if-no-files-found: ignore
 
   attempt-2:
-    name: Attempt 2
+    name: ${{ inputs.image-spec-name }} - Attempt 2
     runs-on: *RUNS_ON
     needs: attempt-1
     if: >-
@@ -207,7 +207,7 @@ jobs:
     steps: *STEPS
 
   attempt-3:
-    name: Attempt 3
+    name: ${{ inputs.image-spec-name }} - Attempt 3
     runs-on: *RUNS_ON
     needs: attempt-2
     if: >-
