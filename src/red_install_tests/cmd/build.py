@@ -107,7 +107,9 @@ def main(args: argparse.Namespace, /) -> None:
         raise SystemExit(cp.returncode)
 
     env["PACKER_LOG"] = "1"
-    for attempt in range(1, args.attempts + 1):
+    base_attempt = int(env.get("RED_INSTALL_TESTS_ATTEMPT") or "1")
+    last_attempt = base_attempt + args.attempts - 1
+    for attempt in range(base_attempt, last_attempt + 1):
         log_file = os.path.join(build_dir, f"packer-{attempt}.log")
         env["RED_INSTALL_TESTS_ATTEMPT"] = str(attempt)
         env["RED_INSTALL_TESTS_SCREENCAST_PATH"] = os.path.join(build_dir, f"screen-{attempt}.mkv")
@@ -138,12 +140,12 @@ def main(args: argparse.Namespace, /) -> None:
                     print("Failure does not seem to be due to a transient error, will not retry.")
                     break
 
-            if attempt != args.attempts:
+            if attempt != last_attempt:
                 wait = 2**attempt
                 print(f"Retrying in {wait} seconds...")
                 time.sleep(wait)
 
-        if attempt != args.attempts:
+        if attempt != last_attempt:
             print(f"=== Attempt {attempt + 1} ===")
 
     raise SystemExit(cp.returncode)
