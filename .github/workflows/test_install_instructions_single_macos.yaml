@@ -1,0 +1,157 @@
+name: Test install instructions
+run-name: ${{ inputs.image-spec-name }} - Test install instructions
+
+on:
+  workflow_call:
+    inputs:
+      image-spec-name:
+        type: string
+      os-matrix:
+        type: string
+      run-config:
+        type: string
+
+jobs:
+  attempt-1:
+    name: Attempt 1
+    runs-on: ${{ inputs.image-spec-name }}
+    permissions:
+      contents: read
+    env:
+      RED_INSTALL_TESTS_ATTEMPT: '1'
+    outputs:
+      build-conclusion: ${{ steps.build.conclusion }}
+      build-exit-code: ${{ steps.build.outputs.exit-code }}
+
+    steps: &STEPS
+      - name: Checkout the repository
+        uses: actions/checkout@v6
+
+      # Before performing steps in GH Actions following steps are performed first:
+      # 1. Remove JAVA_HOME and symlinks used by /usr/libexec/java_home to find Java
+      - name: Perform Actions runner system pre-cleanup
+        run: |-
+          sed -i '' -E 's/^(export JAVA_HOME[^=]*=).*/\1/' ~/.bashrc
+          sudo rm -f /Library/Java/JavaVirtualMachines/Temurin-Hotspot-*.jdk
+
+      - name: Setup SSH server
+        run: |
+          mkdir -p ~/ssh_server/etc/ssh
+          ssh-keygen -t ed25519 -N '' -f ~/ssh_server/ssh_key
+          cat ~/ssh_server/ssh_key.pub >> ~/ssh_server/authorized_keys
+          ssh-keygen -A -f ~/ssh_server
+          {
+            echo 'Port 2222'
+            echo "HostKey $HOME/ssh_server/etc/ssh/ssh_host_rsa_key"
+            echo "HostKey $HOME/ssh_server/etc/ssh/ssh_host_ecdsa_key"
+            echo "HostKey $HOME/ssh_server/etc/ssh/ssh_host_ed25519_key"
+            echo "PidFile $HOME/ssh_server/etc/ssh/sshd.pid"
+            echo 'UsePAM yes'
+            echo "AllowUsers $USER"
+            echo "AuthorizedKeysFile $HOME/ssh_server/authorized_keys"
+          } >> ~/ssh_server/etc/ssh/sshd_config
+
+      - name: Run SSH server
+        id: run-ssh-server
+        background: true
+        run: |
+          /usr/sbin/sshd -o LogLevel=DEBUG3 -ef ~/ssh_server/etc/ssh/sshd_config -D &
+
+      - name: Prepare job directory
+        env:
+          RUN_CONFIG: ${{ inputs.run-config }}
+          OS_MATRIX: ${{ inputs.os-matrix }}
+          SPEC_NAME: ${{ inputs.image-spec-name }}
+          SPEC_ARCH: ${{ case(runner.arch == 'X64', 'x86_64', 'aarch64') }}
+        run: |
+          mkdir os-build-run
+          echo "$RUN_CONFIG" > os-build-run/run_config.json
+          install_instructions=$(echo "$OS_MATRIX" | jq -c '.instructions."mac.json"')
+          jq -n '{image_spec: $ARGS.named, install_instructions: $instructions}' \
+            --arg spec_type ssh \
+            --arg name "$SPEC_NAME" \
+            --arg os darwin \
+            --arg arch "$SPEC_ARCH" \
+            --arg expected_java_version 25 \
+            --arg ssh_host 127.0.0.1 \
+            --arg ssh_port 2222 \
+            --arg ssh_username "$USER" \
+            --arg ssh_private_key_file ~/ssh_server/ssh_key \
+            --argjson instructions "$install_instructions" \
+            > os-build-run/job_config.json
+          jq . os-build-run/job_config.json
+
+      - name: Install Hatch
+        uses: pypa/hatch@install
+        env:
+          CURL_HOME: ${{ github.workspace }}/.github/workflows/hatch_curl_config
+
+      - name: Download builder requirements
+        run: |
+          hatch run download-builder-requirements -- --job-dir os-build-run
+
+      - name: Prepare build directory
+        run: hatch run prepare-build-dir
+
+      - name: Build
+        id: build
+        env:
+          PACKER_GITHUB_API_TOKEN: ${{ github.token }}
+        run: |
+          trap 'echo "exit-code=$?" >> "$GITHUB_OUTPUT"' EXIT
+          hatch run build
+
+      - name: Stop SSH server
+        cancel: run-ssh-server
+
+      - name: Collect logs
+        id: collect-logs
+        env:
+          IMAGE_NAME: ${{ inputs.image-spec-name }}
+        if: always() && contains(fromJSON('["success", "failure"]'), steps.build.conclusion)
+        run: |
+          base_name="packer-${RED_INSTALL_TESTS_ATTEMPT}.log"
+          cp os-build-run/packer-build/${base_name} "${IMAGE_NAME}-${base_name}"
+
+      - name: Upload Packer logs
+        if: always() && steps.collect-logs.conclusion == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ inputs.image-spec-name }}-packer-${{ env.RED_INSTALL_TESTS_ATTEMPT }}.log
+          archive: false
+
+  attempt-2:
+    name: Attempt 2
+    runs-on: ${{ inputs.image-spec-name }}
+    needs: attempt-1
+    if: >-
+      always()
+      && needs.attempt-1.result == 'failure'
+      && (
+        needs.attempt-1.outputs.build-conclusion != 'failure'
+        || needs.attempt-1.outputs.build-exit-code == '33'
+      )
+    permissions:
+      contents: read
+    env:
+      RED_INSTALL_TESTS_ATTEMPT: '2'
+
+    steps: *STEPS
+
+  attempt-3:
+    name: Attempt 3
+    runs-on: ${{ inputs.image-spec-name }}
+    needs: attempt-2
+    if: >-
+      always()
+      && needs.attempt-2.result == 'failure'
+      && (
+        needs.attempt-2.outputs.build-conclusion != 'failure'
+        || needs.attempt-2.outputs.build-exit-code == '33'
+      )
+    permissions:
+      contents: read
+    env:
+      RED_INSTALL_TESTS_ATTEMPT: '3'
+
+    steps: *STEPS

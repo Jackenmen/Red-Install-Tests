@@ -196,7 +196,7 @@ jobs:
             done < <(jq -c '.matrix[]' os-build-run/os_matrix.json)
           } >> "$GITHUB_STEP_SUMMARY"
 
-  test-install-instructions-macos:
+  test-install-instructions-single-macos:
     name: ${{ matrix.os }} - Test install instructions
     needs: generate-matrix
     if: needs.generate-matrix.outputs.macos-matrix != '[]'
@@ -204,106 +204,16 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.generate-matrix.outputs.macos-matrix) }}
-    runs-on: ${{ matrix.os }}
     permissions:
       contents: read
 
-    steps:
-      - name: Checkout the repository
-        uses: actions/checkout@v6
+    uses: ./.github/workflows/test_install_instructions_single_macos.yaml
+    with:
+      image-spec-name: ${{ matrix.os }}
+      os-matrix: ${{ needs.generate-matrix.outputs.os-matrix }}
+      run-config: ${{ needs.generate-matrix.outputs.run-config }}
 
-      # Before performing steps in GH Actions following steps are performed first:
-      # 1. Remove JAVA_HOME and symlinks used by /usr/libexec/java_home to find Java
-      - name: Perform Actions runner system pre-cleanup
-        run: |-
-          sed -i '' -E 's/^(export JAVA_HOME[^=]*=).*/\1/' ~/.bashrc
-          sudo rm -f /Library/Java/JavaVirtualMachines/Temurin-Hotspot-*.jdk
-
-      - name: Setup SSH server
-        run: |
-          mkdir -p ~/ssh_server/etc/ssh
-          ssh-keygen -t ed25519 -N '' -f ~/ssh_server/ssh_key
-          cat ~/ssh_server/ssh_key.pub >> ~/ssh_server/authorized_keys
-          ssh-keygen -A -f ~/ssh_server
-          {
-            echo 'Port 2222'
-            echo "HostKey $HOME/ssh_server/etc/ssh/ssh_host_rsa_key"
-            echo "HostKey $HOME/ssh_server/etc/ssh/ssh_host_ecdsa_key"
-            echo "HostKey $HOME/ssh_server/etc/ssh/ssh_host_ed25519_key"
-            echo "PidFile $HOME/ssh_server/etc/ssh/sshd.pid"
-            echo 'UsePAM yes'
-            echo "AllowUsers $USER"
-            echo "AuthorizedKeysFile $HOME/ssh_server/authorized_keys"
-          } >> ~/ssh_server/etc/ssh/sshd_config
-
-      - name: Run SSH server
-        id: run-ssh-server
-        background: true
-        run: |
-          /usr/sbin/sshd -o LogLevel=DEBUG3 -ef ~/ssh_server/etc/ssh/sshd_config -D &
-
-      - name: Prepare job directory
-        env:
-          RUN_CONFIG: ${{ needs.generate-matrix.outputs.run-config }}
-          OS_MATRIX: ${{ needs.generate-matrix.outputs.os-matrix }}
-          SPEC_NAME: ${{ matrix.os }}
-          SPEC_ARCH: ${{ case(runner.arch == 'X64', 'x86_64', 'aarch64') }}
-        run: |
-          mkdir os-build-run
-          echo "$RUN_CONFIG" > os-build-run/run_config.json
-          install_instructions=$(echo "$OS_MATRIX" | jq -c '.instructions."mac.json"')
-          jq -n '{image_spec: $ARGS.named, install_instructions: $instructions}' \
-            --arg spec_type ssh \
-            --arg name "$SPEC_NAME" \
-            --arg os darwin \
-            --arg arch "$SPEC_ARCH" \
-            --arg expected_java_version 25 \
-            --arg ssh_host 127.0.0.1 \
-            --arg ssh_port 2222 \
-            --arg ssh_username "$USER" \
-            --arg ssh_private_key_file ~/ssh_server/ssh_key \
-            --argjson instructions "$install_instructions" \
-            > os-build-run/job_config.json
-          jq . os-build-run/job_config.json
-
-      - name: Install Hatch
-        uses: pypa/hatch@install
-        env:
-          CURL_HOME: ${{ github.workspace }}/.github/workflows/hatch_curl_config
-
-      - name: Download builder requirements
-        run: |
-          hatch run download-builder-requirements -- --job-dir os-build-run
-
-      - name: Prepare build directory
-        run: hatch run prepare-build-dir
-
-      - name: Build
-        id: build
-        env:
-          PACKER_GITHUB_API_TOKEN: ${{ github.token }}
-        run: |
-          hatch run build
-
-      - name: Stop SSH server
-        cancel: run-ssh-server
-
-      - name: Collect logs
-        id: collect-logs
-        env:
-          IMAGE_NAME: ${{ matrix.os }}
-        if: always() && contains(fromJSON('["success", "failure"]'), steps.build.conclusion)
-        run: |
-          cp os-build-run/packer-build/packer-1.log "${IMAGE_NAME}-packer-1.log"
-
-      - name: Upload Packer logs
-        if: always() && steps.collect-logs.conclusion == 'success'
-        uses: actions/upload-artifact@v7
-        with:
-          path: ${{ matrix.os }}-packer-1.log
-          archive: false
-
-  test-install-instructions:
+  test-install-instructions-single:
     name: ${{ matrix.image_spec.name }} - Test install instructions
     if: toJSON(fromJSON(needs.generate-matrix.outputs.os-matrix).matrix) != '[]'
     needs: generate-matrix
@@ -311,246 +221,23 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.generate-matrix.outputs.os-matrix).matrix }}
-    # Linux ARM runners lack KVM acceleration so there's technically not much benefit to
-    # using Linux ARM runners for this right now:
-    # https://github.com/actions/runner-images/issues/14062
-    runs-on: >-
-      ${{
-        case(
-          matrix.image_spec.os == 'darwin', 'macos-latest',
-          matrix.image_spec.arch == 'aarch64', 'ubuntu-26.04',
-          'ubuntu-26.04'
-        )
-      }}
     permissions:
       contents: read
 
-    steps:
-      - name: Checkout the repository
-        uses: actions/checkout@v6
-
-      - name: Prepare job directory
-        env:
-          RUN_CONFIG: ${{ needs.generate-matrix.outputs.run-config }}
-          JOB_CONFIG: ${{ toJSON(matrix) }}
-        run: |
-          mkdir os-build-run
-          echo "$RUN_CONFIG" > os-build-run/run_config.json
-          echo "$JOB_CONFIG" > os-build-run/job_config.json
-
-      - name: Increase available disk space on the runner
-        uses: endersonmenezes/free-disk-space@7901478139cff6e9d44df5972fd8ab8fcade4db1 # v3.2.2
-        with:
-          remove_android: true
-          remove_dotnet: true
-          remove_haskell: true
-          remove_tool_cache: true
-          remove_folders: >-
-              /opt/az
-              /opt/google
-              /opt/microsoft/msedge
-              /usr/lib/firefox
-              /usr/lib/google-cloud-sdk
-              /usr/lib/jvm
-              /usr/lib/llvm-*
-              /usr/local/julia*
-              /usr/local/share/chromium
-              /usr/share/az_*
-              /usr/share/miniconda
-              /usr/share/swift
-          rm_cmd: rmz
-
-      - name: Print available disk space on the runner
-        run: df -h
-
-      - name: Install Hatch
-        uses: pypa/hatch@install
-        env:
-          CURL_HOME: ${{ github.workspace }}/.github/workflows/hatch_curl_config
-
-      - name: Download builder requirements (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          base_sleep=60
-          for i in {1..3}; do
-            sudo apt-get update && break || sleep "$((base_sleep * i))"
-          done
-          for i in {1..3}; do
-            sudo apt-get install qemu-system xorriso && break || sleep "$((base_sleep * i))"
-          done
-          # `usermod -aG "$USER" kvm` doesn't seem to be enough so just chown it...
-          if [[ -e /dev/kvm ]]; then
-            sudo chown "$USER" /dev/kvm
-          fi
-          hatch run download-builder-requirements -- --job-dir os-build-run
-
-      - name: Download builder requirements (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          brew install qemu
-          hatch run download-builder-requirements -- --job-dir os-build-run
-
-      - name: Prepare build directory
-        run: hatch run prepare-build-dir
-
-      - name: Build
-        id: build
-        env:
-          PACKER_GITHUB_API_TOKEN: ${{ github.token }}
-        run: hatch run build -- --attempts 3
-
-      - name: Collect logs
-        id: collect-logs
-        env:
-          IMAGE_NAME: ${{ matrix.image_spec.name }}
-        if: always() && contains(fromJSON('["success", "failure"]'), steps.build.conclusion)
-        run: |
-          cp os-build-run/packer-build/packer-1.log "${IMAGE_NAME}-packer-1.log"
-          cp os-build-run/packer-build/packer-2.log "${IMAGE_NAME}-packer-2.log" || true
-          cp os-build-run/packer-build/packer-3.log "${IMAGE_NAME}-packer-3.log" || true
-
-      - name: Upload Packer logs for attempt 1
-        if: always() && steps.collect-logs.conclusion == 'success'
-        uses: actions/upload-artifact@v7
-        with:
-          path: ${{ matrix.image_spec.name }}-packer-1.log
-          archive: false
-
-      - name: Upload Packer logs for attempt 2
-        id: upload-packer-logs-for-attempt-2
-        if: always() && steps.collect-logs.conclusion == 'success'
-        uses: actions/upload-artifact@v7
-        with:
-          path: ${{ matrix.image_spec.name }}-packer-2.log
-          archive: false
-          if-no-files-found: ignore
-
-      - name: Upload Packer logs for attempt 3
-        if: always() && steps.collect-logs.conclusion == 'success'
-        uses: actions/upload-artifact@v7
-        with:
-          path: ${{ matrix.image_spec.name }}-packer-3.log
-          archive: false
-          if-no-files-found: ignore
-
-      - name: Collect failure screenshots
-        id: collect-failure-screenshots
-        env:
-          IMAGE_NAME: ${{ matrix.image_spec.name }}
-        if: always() && steps.build.conclusion == 'failure' || steps.upload-packer-logs-for-attempt-2.outputs.artifact-id != null
-        run: |
-          cp os-build-run/packer-build/screen-1.mkv "${IMAGE_NAME}-screen-1.mkv"
-          cp os-build-run/packer-build/screen-2.mkv "${IMAGE_NAME}-screen-2.mkv" || true
-          cp os-build-run/packer-build/screen-3.mkv "${IMAGE_NAME}-screen-3.mkv" || true
-
-      - name: Upload failure screenshot for attempt 1
-        if: always() && steps.collect-failure-screenshots.conclusion == 'success'
-        uses: actions/upload-artifact@v7
-        with:
-          path: ${{ matrix.image_spec.name }}-screen-1.mkv
-          archive: false
-
-      - name: Upload failure screenshot for attempt 2
-        if: always() && steps.collect-failure-screenshots.conclusion == 'success'
-        uses: actions/upload-artifact@v7
-        with:
-          path: ${{ matrix.image_spec.name }}-screen-2.mkv
-          archive: false
-          if-no-files-found: ignore
-
-      - name: Upload failure screenshot for attempt 3
-        if: always() && steps.collect-failure-screenshots.conclusion == 'success'
-        uses: actions/upload-artifact@v7
-        with:
-          path: ${{ matrix.image_spec.name }}-screen-3.mkv
-          archive: false
-          if-no-files-found: ignore
-
-      - name: Collect failure cloud-init logs
-        id: collect-failure-cloud-init-logs
-        env:
-          IMAGE_NAME: ${{ matrix.image_spec.name }}
-        if: >-
-          always()
-          && matrix.image_spec.os == 'linux'
-          && steps.build.conclusion == 'failure'
-          || steps.upload-packer-logs-for-attempt-2.outputs.artifact-id != null
-        run: |
-          cp os-build-run/packer-build/cloud-init-1.tar.gz "${IMAGE_NAME}-cloud-init-1.tar.gz" || true
-          cp os-build-run/packer-build/cloud-init-2.tar.gz "${IMAGE_NAME}-cloud-init-2.tar.gz" || true
-          cp os-build-run/packer-build/cloud-init-3.tar.gz "${IMAGE_NAME}-cloud-init-3.tar.gz" || true
-
-      - name: Upload failure cloud-init logs for attempt 1
-        if: always() && steps.collect-failure-cloud-init-logs.conclusion == 'success'
-        uses: actions/upload-artifact@v7
-        with:
-          path: ${{ matrix.image_spec.name }}-cloud-init-1.tar.gz
-          archive: false
-          if-no-files-found: ignore
-
-      - name: Upload failure cloud-init logs for attempt 2
-        if: always() && steps.collect-failure-cloud-init-logs.conclusion == 'success'
-        uses: actions/upload-artifact@v7
-        with:
-          path: ${{ matrix.image_spec.name }}-cloud-init-2.tar.gz
-          archive: false
-          if-no-files-found: ignore
-
-      - name: Upload failure cloud-init logs for attempt 3
-        if: always() && steps.collect-failure-cloud-init-logs.conclusion == 'success'
-        uses: actions/upload-artifact@v7
-        with:
-          path: ${{ matrix.image_spec.name }}-cloud-init-3.tar.gz
-          archive: false
-          if-no-files-found: ignore
-
-      - name: Collect failure Windows SSH logs
-        id: collect-failure-windows-ssh-logs
-        env:
-          IMAGE_NAME: ${{ matrix.image_spec.name }}
-        if: >-
-          always()
-          && matrix.image_spec.os == 'windows'
-          && steps.build.conclusion == 'failure'
-          || steps.upload-packer-logs-for-attempt-2.outputs.artifact-id != null
-        run: |
-          cp -r os-build-run/packer-build/win-ssh-logs-1/logs "${IMAGE_NAME}-win-ssh-logs-1" || true
-          cp -r os-build-run/packer-build/win-ssh-logs-2/logs "${IMAGE_NAME}-win-ssh-logs-2" || true
-          cp -r os-build-run/packer-build/win-ssh-logs-3/logs "${IMAGE_NAME}-win-ssh-logs-3" || true
-
-      - name: Upload failure Windows SSH logs for attempt 1
-        if: always() && steps.collect-failure-windows-ssh-logs.conclusion == 'success'
-        uses: actions/upload-artifact@v7
-        with:
-          name: ${{ matrix.image_spec.name }}-win-ssh-logs-1
-          path: ${{ matrix.image_spec.name }}-win-ssh-logs-1
-          archive: true
-          if-no-files-found: ignore
-
-      - name: Upload failure Windows SSH logs for attempt 2
-        if: always() && steps.collect-failure-windows-ssh-logs.conclusion == 'success'
-        uses: actions/upload-artifact@v7
-        with:
-          name: ${{ matrix.image_spec.name }}-win-ssh-logs-2
-          path: ${{ matrix.image_spec.name }}-win-ssh-logs-2
-          archive: true
-          if-no-files-found: ignore
-
-      - name: Upload failure Windows SSH logs for attempt 3
-        if: always() && steps.collect-failure-windows-ssh-logs.conclusion == 'success'
-        uses: actions/upload-artifact@v7
-        with:
-          name: ${{ matrix.image_spec.name }}-win-ssh-logs-3
-          path: ${{ matrix.image_spec.name }}-win-ssh-logs-3
-          archive: true
-          if-no-files-found: ignore
+    uses: ./.github/workflows/test_install_instructions_single.yaml
+    with:
+      image-spec-name: ${{ matrix.image_spec.name }}
+      image-spec-os: ${{ matrix.image_spec.os }}
+      image-spec-arch: ${{ matrix.image_spec.arch }}
+      run-config: ${{ needs.generate-matrix.outputs.run-config }}
+      job-config: ${{ toJSON(matrix) }}
 
   generate-summary:
     name: Generate run summary
     needs:
       - generate-matrix
-      - test-install-instructions
-      - test-install-instructions-macos
+      - test-install-instructions-single
+      - test-install-instructions-single-macos
     if: always() && needs.generate-matrix.result == 'success'
     runs-on: ubuntu-latest
     permissions:
@@ -586,10 +273,16 @@ jobs:
           done < <(
             gh run view "$GITHUB_RUN_ID" --json jobs \
               --jq '
-                .jobs[]
-                | select(.name | endswith(" - Test install instructions"))
-                | select(.name | startswith("$" + "{{") | not)
-                | "\(.name | split(" / ")[-1] | split(" ")[0]) \(.conclusion) \(.url)"
+                [
+                  .jobs[]
+                  | select(.name | split(" / ")[-2] // "" | endswith(" - Test install instructions"))
+                  | select(.name | startswith("$" + "{{") | not)
+                ]
+                | group_by(.name | split(" / ")[-2])[]
+                | sort_by(.name | split(" / ")[-1])
+                | until((. | length) == 1 or .[-1].conclusion != "skipped"; .[:-1])
+                | last
+                | "\(.name | split(" / ")[-2] | split(" ")[0]) \(.conclusion) \(.url)"
               '
           )
           image_names+=("${successful_image_names[@]}")

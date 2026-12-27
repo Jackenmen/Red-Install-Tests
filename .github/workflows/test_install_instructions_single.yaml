@@ -1,0 +1,225 @@
+name: Test install instructions
+run-name: ${{ inputs.image-spec-name }} - Test install instructions
+
+on:
+  workflow_call:
+    inputs:
+      image-spec-name:
+        type: string
+      image-spec-os:
+        type: string
+      image-spec-arch:
+        type: string
+      run-config:
+        type: string
+      job-config:
+        type: string
+
+jobs:
+  attempt-1:
+    name: Attempt 1
+    # Linux ARM runners lack KVM acceleration so there's technically not much benefit to
+    # using Linux ARM runners for this right now:
+    # https://github.com/actions/runner-images/issues/14062
+    runs-on: &RUNS_ON >-
+      ${{
+        case(
+          inputs.image-spec-os == 'darwin', 'macos-latest',
+          inputs.image-spec-arch == 'aarch64', 'ubuntu-26.04',
+          'ubuntu-26.04'
+        )
+      }}
+    permissions:
+      contents: read
+    env:
+      RED_INSTALL_TESTS_ATTEMPT: '1'
+    outputs:
+      build-conclusion: ${{ steps.build.conclusion }}
+      build-exit-code: ${{ steps.build.outputs.exit-code }}
+
+    steps: &STEPS
+      - name: Checkout the repository
+        uses: actions/checkout@v6
+
+      - name: Prepare job directory
+        env:
+          RUN_CONFIG: ${{ inputs.run-config }}
+          JOB_CONFIG: ${{ inputs.job-config }}
+        run: |
+          mkdir os-build-run
+          echo "$RUN_CONFIG" > os-build-run/run_config.json
+          echo "$JOB_CONFIG" > os-build-run/job_config.json
+
+      - name: Increase available disk space on the runner
+        uses: endersonmenezes/free-disk-space@7901478139cff6e9d44df5972fd8ab8fcade4db1 # v3.2.2
+        with:
+          remove_android: true
+          remove_dotnet: true
+          remove_haskell: true
+          remove_tool_cache: true
+          remove_folders: >-
+              /opt/az
+              /opt/google
+              /opt/microsoft/msedge
+              /usr/lib/firefox
+              /usr/lib/google-cloud-sdk
+              /usr/lib/jvm
+              /usr/lib/llvm-*
+              /usr/local/julia*
+              /usr/local/share/chromium
+              /usr/share/az_*
+              /usr/share/miniconda
+              /usr/share/swift
+          rm_cmd: rmz
+
+      - name: Print available disk space on the runner
+        run: df -h
+
+      - name: Install Hatch
+        uses: pypa/hatch@install
+        env:
+          CURL_HOME: ${{ github.workspace }}/.github/workflows/hatch_curl_config
+
+      - name: Download builder requirements (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          base_sleep=60
+          for i in {1..3}; do
+            sudo apt-get update && break || sleep "$((base_sleep * i))"
+          done
+          for i in {1..3}; do
+            sudo apt-get install qemu-system xorriso && break || sleep "$((base_sleep * i))"
+          done
+          # `usermod -aG "$USER" kvm` doesn't seem to be enough so just chown it...
+          if [[ -e /dev/kvm ]]; then
+            sudo chown "$USER" /dev/kvm
+          fi
+          hatch run download-builder-requirements -- --job-dir os-build-run
+
+      - name: Download builder requirements (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install qemu
+          hatch run download-builder-requirements -- --job-dir os-build-run
+
+      - name: Prepare build directory
+        run: hatch run prepare-build-dir
+
+      - name: Build
+        id: build
+        env:
+          PACKER_GITHUB_API_TOKEN: ${{ github.token }}
+        run: |
+          trap 'echo "exit-code=$?" >> "$GITHUB_OUTPUT"' EXIT
+          hatch run build
+
+      - name: Collect logs
+        id: collect-logs
+        env:
+          IMAGE_NAME: ${{ inputs.image-spec-name }}
+        if: always() && contains(fromJSON('["success", "failure"]'), steps.build.conclusion)
+        run: |
+          base_name="packer-${RED_INSTALL_TESTS_ATTEMPT}.log"
+          cp os-build-run/packer-build/${base_name} "${IMAGE_NAME}-${base_name}"
+
+      - name: Upload Packer logs
+        if: always() && steps.collect-logs.conclusion == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ inputs.image-spec-name }}-packer-${{ env.RED_INSTALL_TESTS_ATTEMPT }}.log
+          archive: false
+
+      - name: Collect failure screenshots
+        id: collect-failure-screenshots
+        env:
+          IMAGE_NAME: ${{ inputs.image-spec-name }}
+        if: always() && steps.build.conclusion == 'failure' || env.RED_INSTALL_TESTS_ATTEMPT != '1'
+        run: |
+          base_name="screen-${RED_INSTALL_TESTS_ATTEMPT}.mkv"
+          cp os-build-run/packer-build/${base_name} "${IMAGE_NAME}-${base_name}"
+
+      - name: Upload failure screenshot for attempt 1
+        if: always() && steps.collect-failure-screenshots.conclusion == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ inputs.image-spec-name }}-screen-${{ env.RED_INSTALL_TESTS_ATTEMPT }}.mkv
+          archive: false
+
+      - name: Collect failure cloud-init logs
+        id: collect-failure-cloud-init-logs
+        env:
+          IMAGE_NAME: ${{ inputs.image-spec-name }}
+        if: >-
+          always()
+          && inputs.image-spec-os == 'linux'
+          && steps.build.conclusion == 'failure'
+          || env.RED_INSTALL_TESTS_ATTEMPT != '1'
+        run: |
+          base_name="cloud-init-${RED_INSTALL_TESTS_ATTEMPT}.tar.gz"
+          cp os-build-run/packer-build/${base_name} "${IMAGE_NAME}-${base_name}" || true
+
+      - name: Upload failure cloud-init logs
+        if: always() && steps.collect-failure-cloud-init-logs.conclusion == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ inputs.image-spec-name }}-cloud-init-${{ env.RED_INSTALL_TESTS_ATTEMPT }}.tar.gz
+          archive: false
+          if-no-files-found: ignore
+
+      - name: Collect failure Windows SSH logs
+        id: collect-failure-windows-ssh-logs
+        env:
+          IMAGE_NAME: ${{ inputs.image-spec-name }}
+        if: >-
+          always()
+          && inputs.image-spec-os == 'windows'
+          && steps.build.conclusion == 'failure'
+          || env.RED_INSTALL_TESTS_ATTEMPT != '1'
+        run: |
+          base_name="win-ssh-logs-${RED_INSTALL_TESTS_ATTEMPT}"
+          cp -r os-build-run/packer-build/${base_name}/logs "${IMAGE_NAME}-${base_name}" || true
+
+      - name: Upload failure Windows SSH logs
+        if: always() && steps.collect-failure-windows-ssh-logs.conclusion == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.image-spec-name }}-win-ssh-logs-${{ env.RED_INSTALL_TESTS_ATTEMPT }}
+          path: ${{ inputs.image-spec-name }}-win-ssh-logs-${{ env.RED_INSTALL_TESTS_ATTEMPT }}
+          archive: true
+          if-no-files-found: ignore
+
+  attempt-2:
+    name: Attempt 2
+    runs-on: *RUNS_ON
+    needs: attempt-1
+    if: >-
+      always()
+      && needs.attempt-1.result == 'failure'
+      && (
+        needs.attempt-1.outputs.build-conclusion != 'failure'
+        || needs.attempt-1.outputs.build-exit-code == '33'
+      )
+    permissions:
+      contents: read
+    env:
+      RED_INSTALL_TESTS_ATTEMPT: '2'
+
+    steps: *STEPS
+
+  attempt-3:
+    name: Attempt 3
+    runs-on: *RUNS_ON
+    needs: attempt-2
+    if: >-
+      always()
+      && needs.attempt-2.result == 'failure'
+      && (
+        needs.attempt-2.outputs.build-conclusion != 'failure'
+        || needs.attempt-2.outputs.build-exit-code == '33'
+      )
+    permissions:
+      contents: read
+    env:
+      RED_INSTALL_TESTS_ATTEMPT: '3'
+
+    steps: *STEPS
