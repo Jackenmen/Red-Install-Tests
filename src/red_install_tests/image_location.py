@@ -383,6 +383,10 @@ def _get_validated_download_url_from_many(
     return url, content_length_hint
 
 
+class AutoRetryError(RuntimeError):
+    """Image spec generation exceeded max download attempts."""
+
+
 def _autoretry[T: ImageLocation, U: ImageSpec](func: Callable[[T], U]) -> Callable[[T], U]:
     @functools.wraps(func)
     def wrapper(location: T) -> U:
@@ -399,7 +403,7 @@ def _autoretry[T: ImageLocation, U: ImageSpec](func: Callable[[T], U]) -> Callab
                 print(f"{location['name']}: Attempt {attempt} failed with error: {exc!r}")
                 time.sleep(2**attempt + random.random())
 
-        raise RuntimeError(
+        raise AutoRetryError(
             f"Exceeded max attempts while trying to generate image spec for {location['name']}"
         ) from exc
 

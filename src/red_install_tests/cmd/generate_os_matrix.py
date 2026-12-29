@@ -11,7 +11,7 @@ import tomllib
 from typing import Any, Final
 
 from red_install_tests.cli import add_name_patterns_argument, add_run_dir_option, parser_spec, run
-from red_install_tests.image_location import generate_image_spec
+from red_install_tests.image_location import AutoRetryError, generate_image_spec
 from red_install_tests.job_config import CmdBlockDict, JobConfig, ShellType
 from red_install_tests.run_config import OS_MATRIX_FILENAME, get_run_config
 
@@ -20,6 +20,7 @@ _LANGUAGE_TO_SHELL: Final[dict[str, ShellType]] = {
     "batch": "windows-shell",
     "powershell": "powershell",
 }
+_TRANSIENT_ERROR_EXIT_CODE = 32 + 1
 
 
 def _get_scripts_dir(venv_dir: str) -> str:
@@ -170,7 +171,11 @@ def main(args: argparse.Namespace, /) -> None:
                     continue
                 print(f"Processing {image_name} image...")
                 location["name"] = image_name
-                spec = generate_image_spec(location)
+                try:
+                    spec = generate_image_spec(location)
+                except AutoRetryError as exc:
+                    sys.excepthook(type(exc), exc, exc.__traceback__)
+                    raise SystemExit(_TRANSIENT_ERROR_EXIT_CODE) from exc
                 job_config = JobConfig(image_spec=spec, install_instructions=install_instructions)
                 matrix.append(job_config.to_json_dict())
         matrix.sort(key=lambda cfg: cfg["image_spec"]["name"])
