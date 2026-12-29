@@ -21,7 +21,7 @@ jobs:
       contents: read
     env:
       RED_INSTALL_TESTS_ATTEMPT: '1'
-    outputs:
+    outputs: &OUTPUTS
       build-conclusion: ${{ steps.build.conclusion }}
       build-exit-code: ${{ steps.build.outputs.exit-code }}
 
@@ -137,6 +137,7 @@ jobs:
       contents: read
     env:
       RED_INSTALL_TESTS_ATTEMPT: '2'
+    outputs: *OUTPUTS
 
     steps: *STEPS
 
@@ -155,5 +156,6 @@ jobs:
       contents: read
     env:
       RED_INSTALL_TESTS_ATTEMPT: '3'
+    outputs: *OUTPUTS
 
     steps: *STEPS
