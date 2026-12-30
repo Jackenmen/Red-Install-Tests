@@ -4,6 +4,7 @@ from typing import Any
 
 import niquests
 from urllib3 import AsyncHTTPResponse, HTTPResponse, Retry, Timeout
+from urllib3.exceptions import MaxRetryError, NewConnectionError, ProxyError
 
 
 class LoggingRetry(Retry):
@@ -27,9 +28,24 @@ class LoggingRetry(Retry):
         url: str | None = None,
         response: HTTPResponse | AsyncHTTPResponse | None = None,
         error: Exception | None = None,
+        _pool: Any = None,
         *args: Any,
         **kwargs: Any,
     ) -> Retry:
+        if error:
+            exc = error.original_error if isinstance(error, ProxyError) else error
+            if (
+                isinstance(exc, NewConnectionError)
+                and isinstance(exc.__cause__, OSError)
+                # [Errno 101] Network is unreachable
+                and exc.__cause__.errno == 101
+            ):
+                raise MaxRetryError(
+                    _pool,
+                    url,  # type: ignore[ty:invalid-argument-type]
+                    error,
+                ) from error
+
         new_retry = super().increment(method, url, response, error, *args, **kwargs)
         if error:
             print(f"Retrying due to following error: {error!r}", file=sys.stderr)
